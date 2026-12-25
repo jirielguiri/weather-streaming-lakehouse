@@ -1,0 +1,81 @@
+bundle:
+  name: weather-streaming-lakehouse
+
+variables:
+  catalog:
+    description: Target Unity Catalog
+    default: weather_dw
+
+resources:
+  pipelines:
+    weather_bronze_to_silver_sdp:
+      name: weather_bronze_to_silver_sdp
+      catalog: ${var.catalog}
+      schema: silver
+      serverless: true
+      libraries:
+        - file:
+            path: ./src/01_sdp_bronze_silver/bronze_to_silver_sdp.py
+
+  jobs:
+    weather_hourly_lakehouse_job:
+      name: weather_hourly_lakehouse_job
+      schedule:
+        quartz_cron_expression: "0 5 * * * ?"
+        timezone_id: "Europe/Prague"
+        pause_status: PAUSED
+
+      tasks:
+        - task_key: fetch_open_meteo
+          notebook_task:
+            notebook_path: ./src/00_landing_ingestion/02_fetch_open_meteo.py
+            base_parameters:
+              force_download: "false"
+              inject_anomalies: "false"
+
+        # Cost-saving conditional branching: skip SDP & Gold if SHA-256 shows no change
+        - task_key: check_new_files_landed
+          depends_on:
+            - task_key: fetch_open_meteo
+          condition_task:
+            op: GREATER_THAN
+            left: "{{tasks.fetch_open_meteo.values.files_landed}}"
+            right: "0"
+
+        - task_key: run_bronze_silver_sdp
+          depends_on:
+            - task_key: check_new_files_landed
+              outcome: "true"
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.weather_bronze_to_silver_sdp.id}
+
+        - task_key: build_gold_star_schema
+          depends_on:
+            - task_key: run_bronze_silver_sdp
+          notebook_task:
+            notebook_path: ./src/02_gold_star_schema/02_gold_etl_merge.py
+
+        - task_key: stream_rolling_wind_windows
+          depends_on:
+            - task_key: run_bronze_silver_sdp
+          notebook_task:
+            notebook_path: ./src/03_streaming_and_cdf/01_rolling_wind_windows_stream.py
+
+        - task_key: stream_forecast_revisions_cdf
+          depends_on:
+            - task_key: build_gold_star_schema
+          notebook_task:
+            notebook_path: ./src/03_streaming_and_cdf/02_forecast_revisions_cdf_stream.py
+
+        - task_key: delta_maintenance
+          depends_on:
+            - task_key: stream_rolling_wind_windows
+            - task_key: stream_forecast_revisions_cdf
+          sql_task:
+            file:
+              path: ./src/02_gold_star_schema/03_delta_maintenance.sql
+
+targets:
+  dev:
+    mode: development
+    default: true
