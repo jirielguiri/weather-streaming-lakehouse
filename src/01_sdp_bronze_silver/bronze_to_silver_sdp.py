@@ -121,7 +121,7 @@ def silver_hourly_weather_telemetry():
         # Intentionally over-engineered for interview walkthrough:
         # Bounds RocksDB state memory; forecast_time must be in dedup keys for state eviction.
         # Including payload_sha256 drops exact duplicate deliveries while keeping true revisions.
-        .withWatermark("forecast_time", "2 hours")
+        .withWatermark("forecast_time", "48 hours")  # Each poll revises a full local day.
         .dropDuplicates(["station_id", "forecast_time", "payload_sha256"])
         # Native Spark SQL derivations (preferred over Python UDFs for simple logic)
         .withColumn("speed_shear_kmh", F.round(F.col("wind_speed_80m") - F.col("wind_speed_10m"), 2))
