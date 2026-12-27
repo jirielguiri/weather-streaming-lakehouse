@@ -5,6 +5,9 @@ variables:
   catalog:
     description: Target Unity Catalog
     default: weather_dw
+  warehouse_id:
+    description: SQL Warehouse ID for maintenance SQL tasks
+    default: "bfe929590485b2ad"
 
 resources:
   pipelines:
@@ -72,6 +75,7 @@ resources:
             - task_key: stream_rolling_wind_windows
             - task_key: stream_forecast_revisions_cdf
           sql_task:
+            warehouse_id: ${var.warehouse_id}
             file:
               path: ./src/02_gold_star_schema/03_delta_maintenance.sql
 
@@ -79,3 +83,5 @@ targets:
   dev:
     mode: development
     default: true
+    workspace:
+      host: https://dbc-290724d8-1d0f.cloud.databricks.com
